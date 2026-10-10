@@ -1,0 +1,32 @@
+# porter configuration. Looked up as --config FILE, else
+# $XDG_CONFIG_HOME/porter/porter.ini, else $XDG_CONFIG_DIRS/porter/porter.ini.
+# Every key is optional; the values shown are the defaults. "~/" expands to
+# the home directory of the user porter runs as.
+
+[appearance]
+# Background image shown (cover-scaled) on every monitor. Unset: plain color.
+#background=
+# Extra GTK CSS loaded after the built-in theme. Classes: window.porter,
+# .porter-form, .porter-clock, .porter-date, .porter-card, .porter-error,
+# .porter-power, .porter-submit.
+#css=
+#font=Sans 11
+# Monitor connector that shows the form (swaymsg -t get_outputs). Unset or
+# absent: the first monitor.
+#form-output=
+# g_date_time_format() strings.
+#time-format=%H:%M
+#date-format=%A, %B %-d
+
+[greeter]
+#default-user=
+# Session id: the desktop file name without .desktop, e.g. sway.
+#default-session=
+# Directories searched for session .desktop files, ;-separated.
+# Default: each $XDG_DATA_DIRS entry + /wayland-sessions.
+#session-dirs=
+#state-dir=/var/lib/porter
+
+[lock]
+# PAM service used to check the password in lock mode.
+#pam-service=porter

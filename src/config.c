@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "config.h"
+
+#define CONFIG_FILE "porter/porter.ini"
+
+static const char *const known_keys[] = {
+	"appearance/background",
+	"appearance/css",
+	"appearance/font",
+	"appearance/form-output",
+	"appearance/time-format",
+	"appearance/date-format",
+	"greeter/default-user",
+	"greeter/default-session",
+	"greeter/session-dirs",
+	"greeter/state-dir",
+	"lock/pam-service",
+	NULL,
+};
+
+/* Expand a leading "~/" so config files can point into $HOME. */
+static char *
+expand_path(char *path)
+{
+	if (path == NULL || !g_str_has_prefix(path, "~/"))
+		return path;
+	char *expanded = g_build_filename(g_get_home_dir(), path + 2, NULL);
+	g_free(path);
+	return expanded;
+}
+
+static char *
+get_string(GKeyFile *keyfile, const char *group, const char *key, const char *fallback)
+{
+	char *value = g_key_file_get_string(keyfile, group, key, NULL);
+	if (value != NULL && *value == '\0')
+		g_clear_pointer(&value, g_free);
+	return value != NULL ? value : g_strdup(fallback);
+}
+
+static void
+warn_unknown_keys(GKeyFile *keyfile, const char *path)
+{
+	g_auto(GStrv) groups = g_key_file_get_groups(keyfile, NULL);
+	for (char **group = groups; *group != NULL; group++) {
+		g_auto(GStrv) keys = g_key_file_get_keys(keyfile, *group, NULL, NULL);
+		for (char **key = keys; key != NULL && *key != NULL; key++) {
+			g_autofree char *name = g_strdup_printf("%s/%s", *group, *key);
+			if (!g_strv_contains(known_keys, name))
+				g_warning("%s: unknown key [%s] %s", path, *group, *key);
+		}
+	}
+}
+
+PorterConfig *
+porter_config_load(const char *path, GError **error)
+{
+	g_autoptr(GKeyFile) keyfile = g_key_file_new();
+	g_autofree char *loaded_path = NULL;
+
+	if (path != NULL) {
+		if (!g_key_file_load_from_file(keyfile, path, G_KEY_FILE_NONE, error))
+			return NULL;
+		loaded_path = g_strdup(path);
+	} else {
+		g_autoptr(GPtrArray) dirs = g_ptr_array_new();
+		g_ptr_array_add(dirs, (gpointer)g_get_user_config_dir());
+		for (const char *const *dir = g_get_system_config_dirs(); *dir != NULL; dir++)
+			g_ptr_array_add(dirs, (gpointer)*dir);
+		g_ptr_array_add(dirs, NULL);
+
+		g_autoptr(GError) local_error = NULL;
+		if (!g_key_file_load_from_dirs(keyfile, CONFIG_FILE,
+		                               (const char **)dirs->pdata, &loaded_path,
+		                               G_KEY_FILE_NONE, &local_error)) {
+			if (!g_error_matches(local_error, G_KEY_FILE_ERROR, G_KEY_FILE_ERROR_NOT_FOUND)) {
+				g_propagate_error(error, g_steal_pointer(&local_error));
+				return NULL;
+			}
+		}
+	}
+
+	if (loaded_path != NULL) {
+		g_debug("config: %s", loaded_path);
+		warn_unknown_keys(keyfile, loaded_path);
+	}
+
+	PorterConfig *config = g_new0(PorterConfig, 1);
+	config->background = expand_path(get_string(keyfile, "appearance", "background", NULL));
+	config->css = expand_path(get_string(keyfile, "appearance", "css", NULL));
+	config->font = get_string(keyfile, "appearance", "font", "Sans 11");
+	config->form_output = get_string(keyfile, "appearance", "form-output", NULL);
+	config->time_format = get_string(keyfile, "appearance", "time-format", "%H:%M");
+	config->date_format = get_string(keyfile, "appearance", "date-format", "%A, %B %-d");
+	config->default_user = get_string(keyfile, "greeter", "default-user", NULL);
+	config->default_session = get_string(keyfile, "greeter", "default-session", NULL);
+	config->session_dirs = g_key_file_get_string_list(keyfile, "greeter", "session-dirs", NULL, NULL);
+	config->state_dir = get_string(keyfile, "greeter", "state-dir", "/var/lib/porter");
+	config->pam_service = get_string(keyfile, "lock", "pam-service", "porter");
+	return config;
+}
+
+void
+porter_config_free(PorterConfig *config)
+{
+	if (config == NULL)
+		return;
+	g_free(config->background);
+	g_free(config->css);
+	g_free(config->font);
+	g_free(config->form_output);
+	g_free(config->time_format);
+	g_free(config->date_format);
+	g_free(config->default_user);
+	g_free(config->default_session);
+	g_strfreev(config->session_dirs);
+	g_free(config->state_dir);
+	g_free(config->pam_service);
+	g_free(config);
+}

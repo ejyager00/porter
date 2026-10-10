@@ -1,0 +1,36 @@
+/* Built-in porter theme. A user CSS file (appearance.css) is loaded after
+ * this one at higher priority, so anything here can be overridden. */
+
+window.porter {
+  background-color: #1e1e1e;
+}
+
+.porter-clock,
+.porter-date {
+  color: white;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+}
+
+.porter-clock {
+  font-size: 56pt;
+  font-weight: 300;
+}
+
+.porter-date {
+  font-size: 15pt;
+  margin-bottom: 18px;
+}
+
+.porter-card {
+  background-color: rgba(50, 50, 50, 0.5);
+  border-radius: 10px;
+  padding: 20px;
+}
+
+.porter-card label {
+  color: white;
+}
+
+.porter-card label.porter-error {
+  color: #ff8a80;
+}

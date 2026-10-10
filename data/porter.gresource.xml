@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/io/github/ejyager00/porter">
+    <file>porter.css</file>
+    <file>icons/scalable/actions/porter-suspend-symbolic.svg</file>
+    <file>icons/scalable/actions/porter-reboot-symbolic.svg</file>
+    <file>icons/scalable/actions/porter-poweroff-symbolic.svg</file>
+  </gresource>
+</gresources>
