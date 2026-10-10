@@ -17,6 +17,7 @@ typedef struct {
 	char *default_session; /* session id, i.e. desktop file name sans .desktop */
 	char **session_dirs;   /* NULL = $XDG_DATA_DIRS/wayland-sessions */
 	char *state_dir;       /* where the last user/session is remembered */
+	gboolean login_shell;  /* start sessions through the user's login shell */
 
 	/* [lock] */
 	char *pam_service;

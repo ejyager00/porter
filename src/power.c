@@ -11,10 +11,14 @@ static const struct {
 	const char *icon;
 	const char *method;
 	const char *can_method;
+	const char *failed;
 } actions[PORTER_POWER_N_ACTIONS] = {
-	[PORTER_POWER_SUSPEND] = { "Sleep", "porter-suspend-symbolic", "Suspend", "CanSuspend" },
-	[PORTER_POWER_REBOOT] = { "Restart", "porter-reboot-symbolic", "Reboot", "CanReboot" },
-	[PORTER_POWER_POWEROFF] = { "Shut down", "porter-poweroff-symbolic", "PowerOff", "CanPowerOff" },
+	[PORTER_POWER_SUSPEND] = { "Sleep", "porter-suspend-symbolic", "Suspend", "CanSuspend",
+	                           "Couldn't sleep." },
+	[PORTER_POWER_REBOOT] = { "Restart", "porter-reboot-symbolic", "Reboot", "CanReboot",
+	                          "Couldn't restart." },
+	[PORTER_POWER_POWEROFF] = { "Shut down", "porter-poweroff-symbolic", "PowerOff", "CanPowerOff",
+	                            "Couldn't shut down." },
 };
 
 typedef struct {
@@ -34,6 +38,12 @@ const char *
 porter_power_icon(PorterPowerAction action)
 {
 	return actions[action].icon;
+}
+
+const char *
+porter_power_failed_message(PorterPowerAction action)
+{
+	return actions[action].failed;
 }
 
 static GDBusConnection *

@@ -14,6 +14,7 @@ static const char *const known_keys[] = {
 	"greeter/default-session",
 	"greeter/session-dirs",
 	"greeter/state-dir",
+	"greeter/login-shell",
 	"lock/pam-service",
 	NULL,
 };
@@ -36,6 +37,18 @@ get_string(GKeyFile *keyfile, const char *group, const char *key, const char *fa
 	if (value != NULL && *value == '\0')
 		g_clear_pointer(&value, g_free);
 	return value != NULL ? value : g_strdup(fallback);
+}
+
+static gboolean
+get_boolean(GKeyFile *keyfile, const char *group, const char *key, gboolean fallback)
+{
+	g_autoptr(GError) error = NULL;
+	gboolean value = g_key_file_get_boolean(keyfile, group, key, &error);
+	if (error == NULL)
+		return value;
+	if (g_error_matches(error, G_KEY_FILE_ERROR, G_KEY_FILE_ERROR_INVALID_VALUE))
+		g_warning("[%s] %s: %s", group, key, error->message);
+	return fallback;
 }
 
 static void
@@ -96,6 +109,7 @@ porter_config_load(const char *path, GError **error)
 	config->default_session = get_string(keyfile, "greeter", "default-session", NULL);
 	config->session_dirs = g_key_file_get_string_list(keyfile, "greeter", "session-dirs", NULL, NULL);
 	config->state_dir = get_string(keyfile, "greeter", "state-dir", "/var/lib/porter");
+	config->login_shell = get_boolean(keyfile, "greeter", "login-shell", TRUE);
 	config->pam_service = get_string(keyfile, "lock", "pam-service", "porter");
 	return config;
 }

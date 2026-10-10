@@ -8,6 +8,8 @@ struct _PorterStage {
 	GHashTable *windows;     /* GdkMonitor* -> GtkWindow*, both borrowed */
 	GtkWindow *form_window;  /* window currently hosting the form, or NULL */
 	guint place_source;
+	PorterStageHostFunc host_func;
+	gpointer host_data;
 };
 
 static GtkWindow *
@@ -30,14 +32,18 @@ preferred_window(PorterStage *stage)
 	return first;
 }
 
+/* @notify: tell the host func, unless the old host is being destroyed. */
 static void
-detach_form(PorterStage *stage)
+detach_form(PorterStage *stage, gboolean notify)
 {
 	GtkWidget *widget = porter_form_get_widget(stage->form);
 	GtkWidget *parent = gtk_widget_get_parent(widget);
 	if (parent != NULL)
 		gtk_overlay_remove_overlay(GTK_OVERLAY(parent), widget);
+	GtkWindow *old = stage->form_window;
 	stage->form_window = NULL;
+	if (notify && old != NULL && stage->host_func != NULL)
+		stage->host_func(old, FALSE, stage->host_data);
 }
 
 static void
@@ -47,13 +53,15 @@ place_form(PorterStage *stage)
 	if (target == stage->form_window)
 		return;
 
-	detach_form(stage);
+	detach_form(stage, TRUE);
 	if (target == NULL)
 		return;
 
 	GtkOverlay *overlay = g_object_get_data(G_OBJECT(target), "porter-overlay");
 	gtk_overlay_add_overlay(overlay, porter_form_get_widget(stage->form));
 	stage->form_window = target;
+	if (stage->host_func != NULL)
+		stage->host_func(target, TRUE, stage->host_data);
 	g_debug("form on %s", gdk_monitor_get_connector(g_object_get_data(G_OBJECT(target), "porter-monitor")));
 	porter_form_focus(stage->form);
 }
@@ -86,7 +94,7 @@ on_window_destroy(GtkWidget *window, PorterStage *stage)
 
 	if (GTK_WINDOW(window) == stage->form_window) {
 		/* Our own ref keeps the form alive while it's unparented. */
-		detach_form(stage);
+		detach_form(stage, FALSE);
 		if (stage->place_source == 0)
 			stage->place_source = g_idle_add(place_form_idle, stage);
 	}
@@ -148,6 +156,19 @@ porter_stage_free(PorterStage *stage)
 	g_clear_object(&stage->background);
 	g_free(stage->form_output);
 	g_free(stage);
+}
+
+void
+porter_stage_set_host_func(PorterStage *stage, PorterStageHostFunc func, gpointer data)
+{
+	stage->host_func = func;
+	stage->host_data = data;
+}
+
+GtkWindow *
+porter_stage_get_form_window(PorterStage *stage)
+{
+	return stage->form_window;
 }
 
 GtkWindow *

@@ -9,6 +9,7 @@ session_free(PorterSession *session)
 	g_free(session->id);
 	g_free(session->name);
 	g_free(session->exec);
+	g_free(session->desktop_names);
 	g_free(session);
 }
 
@@ -52,6 +53,9 @@ load_session(const char *path, const char *id)
 	if (session->name == NULL)
 		session->name = g_strdup(id);
 	session->exec = g_steal_pointer(&exec);
+	g_auto(GStrv) desktop_names = g_key_file_get_string_list(keyfile, group, "DesktopNames", NULL, NULL);
+	if (desktop_names != NULL && desktop_names[0] != NULL)
+		session->desktop_names = g_strjoinv(":", desktop_names);
 	return session;
 }
 
@@ -133,4 +137,38 @@ porter_sessions_current_id(void)
 		return g_ascii_strdown(parts[0], -1);
 	}
 	return NULL;
+}
+
+/* Drop desktop-entry field codes (%f, %U, ...); "%%" is a literal '%'. */
+static char *
+strip_field_codes(const char *exec)
+{
+	GString *out = g_string_new(NULL);
+	for (const char *p = exec; *p != '\0'; p++) {
+		if (*p != '%') {
+			g_string_append_c(out, *p);
+		} else if (p[1] == '%') {
+			g_string_append_c(out, '%');
+			p++;
+		} else if (p[1] != '\0') {
+			p++;
+		}
+	}
+	return g_strstrip(g_string_free(out, FALSE));
+}
+
+char **
+porter_session_command(const PorterSession *session, const char *shell, GError **error)
+{
+	g_autofree char *exec = strip_field_codes(session->exec);
+	if (shell == NULL) {
+		char **argv = NULL;
+		return g_shell_parse_argv(exec, NULL, &argv, error) ? argv : NULL;
+	}
+	char **argv = g_new0(char *, 5);
+	argv[0] = g_strdup(shell);
+	argv[1] = g_strdup("-l");
+	argv[2] = g_strdup("-c");
+	argv[3] = g_strconcat("exec ", exec, NULL);
+	return argv;
 }

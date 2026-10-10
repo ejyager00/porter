@@ -15,6 +15,7 @@ deps = [
   dependency('gtk4-layer-shell-0', version: '>= 1.2'),
   dependency('gtk4', version: '>= 4.12'),
   dependency('gio-unix-2.0', version: '>= 2.76'),
+  dependency('json-glib-1.0', version: '>= 1.6'),
   cc.find_library('pam'),
 ]
 
@@ -29,6 +30,8 @@ executable('porter',
   'src/auth.c',
   'src/config.c',
   'src/form.c',
+  'src/greet.c',
+  'src/greetd.c',
   'src/lock.c',
   'src/log.c',
   'src/power.c',
@@ -38,4 +41,11 @@ executable('porter',
   resources,
   dependencies: deps,
   install: true,
+)
+
+# Test helper: a fake greetd socket for scripts/greet-tests.sh.
+executable('mock-greetd',
+  'tests/mock-greetd.c',
+  dependencies: [dependency('glib-2.0'), dependency('json-glib-1.0')],
+  install: false,
 )

@@ -123,8 +123,10 @@ static void
 on_power_done(PorterPowerAction action, const GError *error, gpointer data)
 {
 	Lock *lock = data;
-	if (error != NULL)
-		porter_form_show_message(lock->form, "Couldn't sleep.");
+	if (error != NULL) {
+		g_warning("%s: %s", porter_power_label(action), error->message);
+		porter_form_show_message(lock->form, porter_power_failed_message(action));
+	}
 }
 
 static void

@@ -25,7 +25,13 @@
 # Directories searched for session .desktop files, ;-separated.
 # Default: each $XDG_DATA_DIRS entry + /wayland-sessions.
 #session-dirs=
+# Remembers the last user and session (state.ini) and holds greet.log. The
+# greeter user must be able to write here.
 #state-dir=/var/lib/porter
+# Start the session as "SHELL -l -c 'exec EXEC'" with the user's login
+# shell, so its login profile (e.g. ~/.zprofile) is read. false: run Exec=
+# directly.
+#login-shell=true
 
 [lock]
 # PAM service used to check the password in lock mode.

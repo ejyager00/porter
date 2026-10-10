@@ -6,8 +6,14 @@ and a card with username, password, session chooser, and sleep / restart /
 shut down buttons. On the lock screen only the password is editable and only
 sleep is available.
 
-- `porter greet`: greetd greeter (greetd JSON IPC; runs under a small
-  compositor such as sway or cage). *Not implemented yet.*
+- `porter greet`: greetd greeter. Runs under a small compositor with
+  wlr-layer-shell (e.g. sway: `exec "porter greet; swaymsg exit"`), talks to
+  greetd over `$GREETD_SOCK`, and offers the installed wayland sessions. The
+  session starts through the user's login shell (`SHELL -l -c 'exec ...'`)
+  with `XDG_SESSION_TYPE`, `XDG_SESSION_DESKTOP` and `XDG_CURRENT_DESKTOP`
+  set. Remembers the last user and session in `greeter.state-dir` (default
+  `/var/lib/porter`, which the greeter user must be able to write) and logs
+  to `greet.log` there.
 - `porter lock [-f]`: screen locker using ext-session-lock-v1, so a crash
   leaves the session locked. Checks the password with PAM (service
   `lock.pam-service`, default `porter`). `-f` returns once the screen is
@@ -24,7 +30,7 @@ Written in C with GTK 4 and gtk4-layer-shell. See `docs/DESIGN.md`.
     meson setup build
     meson compile -C build
 
-Dependencies: GTK ≥ 4.12, gtk4-layer-shell ≥ 1.2, GLib. On Guix,
+Dependencies: GTK ≥ 4.12, gtk4-layer-shell ≥ 1.2, GLib, json-glib, PAM. On Guix,
 `guix shell -m manifest.scm` provides everything.
 
 ## Configure

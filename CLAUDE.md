@@ -45,13 +45,25 @@ change to lock/stage/form):
 They use a throwaway PAM service via the hidden `--pam-confdir` option
 (pam_permit / pam_deny), so no real password is involved.
 
+Greeter end-to-end tests (run after any change to greet/greetd/stage/form):
+
+    guix shell -m manifest.scm -- scripts/greet-tests.sh [TEST...]
+
+They run `porter greet` against `build/mock-greetd` (tests/mock-greetd.c),
+which accepts `--user NAME:PASSWORD`, logs every request/response to
+`build/headless/greetd.log`, and never starts anything. Test sessions live
+in `scripts/sessions/`; state goes to `build/headless/state`. Shared helpers
+(screen-state probe, waits, `check`) are in `scripts/test-lib.sh`; it
+resolves the repo from `$0`, so source it only from scripts in `scripts/`.
+
 **Never click or trigger power buttons in tests.** Headless sway still talks
 to the real system logind: Sleep would suspend Eric's machine.
 
 ## Rules
 
-- Never run `porter lock` against Eric's live session while it's under
-  development; use the headless sway harness in `scripts/`.
+- Never run `porter lock` or `porter greet` against Eric's live session or
+  real greetd while under development; use the headless sway harness in
+  `scripts/`.
 - Never `guix system reconfigure` / `guix home reconfigure`; build or
   dry-run, then stop and ask Eric.
 - Nothing Guix-specific in `src/`; Guix glue belongs in `~/.guix-channel`

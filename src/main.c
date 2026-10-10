@@ -4,6 +4,7 @@
 
 #include "config.h"
 #include "form.h"
+#include "greet.h"
 #include "lock.h"
 #include "sessions.h"
 #include "stage.h"
@@ -182,10 +183,8 @@ main(int argc, char **argv)
 		return cmd_preview(argc, argv);
 	if (g_str_equal(command, "lock"))
 		return porter_lock_main(argc, argv);
-	if (g_str_equal(command, "greet")) {
-		g_printerr("porter %s: not implemented yet\n", command);
-		return EXIT_FAILURE;
-	}
+	if (g_str_equal(command, "greet"))
+		return porter_greet_main(argc, argv);
 
 	g_printerr("porter: unknown command '%s'\n\n%s", command, usage);
 	return EXIT_FAILURE;

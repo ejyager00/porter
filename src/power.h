@@ -13,6 +13,8 @@ typedef enum {
 /* Human label ("Sleep") and bundled icon name for @action. */
 const char *porter_power_label(PorterPowerAction action);
 const char *porter_power_icon(PorterPowerAction action);
+/* User-facing error line when @action fails ("Couldn't sleep."). */
+const char *porter_power_failed_message(PorterPowerAction action);
 
 typedef void (*PorterPowerAvailableFunc)(PorterPowerAction action, gboolean available,
                                          gpointer data);

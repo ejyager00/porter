@@ -18,3 +18,13 @@ void porter_stage_free(PorterStage *stage);
  * destroyed. The caller decides how it's shown (session lock, layer shell,
  * fullscreen, plain window). */
 GtkWindow *porter_stage_add_monitor(PorterStage *stage, GdkMonitor *monitor);
+
+/* Called whenever the form moves: once for the window it left (FALSE) and
+ * once for the window now hosting it (TRUE). A window that is being
+ * destroyed gets no call. The new host may not be set up yet (e.g. inside
+ * porter_stage_add_monitor()). */
+typedef void (*PorterStageHostFunc)(GtkWindow *window, gboolean hosts_form, gpointer data);
+void porter_stage_set_host_func(PorterStage *stage, PorterStageHostFunc func, gpointer data);
+
+/* The window hosting the form, or NULL. */
+GtkWindow *porter_stage_get_form_window(PorterStage *stage);

@@ -4,9 +4,10 @@
 #include <glib.h>
 
 typedef struct {
-	char *id;   /* desktop file basename without ".desktop" */
-	char *name; /* Name= */
-	char *exec; /* Exec= */
+	char *id;            /* desktop file basename without ".desktop" */
+	char *name;          /* Name= */
+	char *exec;          /* Exec= */
+	char *desktop_names; /* DesktopNames= joined with ':', or NULL */
 } PorterSession;
 
 /* Scan @dirs (NULL = each $XDG_DATA_DIRS entry + "/wayland-sessions") for
@@ -20,3 +21,8 @@ const PorterSession *porter_sessions_find(GPtrArray *sessions, const char *id);
 /* The running session's id from $XDG_SESSION_DESKTOP, else the first entry
  * of $XDG_CURRENT_DESKTOP, lowercased; NULL if neither is set. */
 char *porter_sessions_current_id(void);
+
+/* The argv that starts @session: Exec= without field codes, wrapped as
+ * "@shell -l -c 'exec ...'" when @shell is non-NULL so the user's login
+ * profile is read, else split into words. */
+char **porter_session_command(const PorterSession *session, const char *shell, GError **error);
