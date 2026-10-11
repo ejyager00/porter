@@ -44,6 +44,11 @@ started() { # started JSON-FRAGMENT: the mock got a start_session containing it
 		grep '> {"type":"start_session"' "$glog" | grep -qF -- "$1"
 }
 
+runs() { # runs WORD...: greetd's sh would exec exactly this argv (the mock's "= " line)
+	wait_grep '^= ' "$glog" &&
+		grep -qxF -- "= $(printf '[%s]' "$@")" "$glog"
+}
+
 test_login() {
 	greet_begin
 	greet
@@ -52,7 +57,7 @@ test_login() {
 	$h type "$me\nsecret\n"
 	check "creates a session for the typed user" wait_grep "\"username\":\"$me\"" "$glog"
 	check "starts the first session via the login shell" \
-		started "\"cmd\":[\"$shell\",\"-l\",\"-c\",\"exec alpha-session\"]"
+		runs "$shell" -l -c "exec alpha-session"
 	check "sets XDG_SESSION_DESKTOP" started '"XDG_SESSION_DESKTOP=alpha"'
 	check "sets XDG_SESSION_TYPE" started '"XDG_SESSION_TYPE=wayland"'
 	wait_exit "$greet_pid"
@@ -73,7 +78,7 @@ test_wrong_password() {
 	check "still showing" wait_state 1920 covered
 	sleep 0.3
 	$h type 'secret\n'
-	check "then the right password works" started '"exec alpha-session"'
+	check "then the right password works" runs "$shell" -l -c "exec alpha-session"
 	end
 }
 
@@ -85,7 +90,7 @@ test_remembers_last() {
 	$h type 'secret\n'
 	check "logs in the remembered user" wait_grep "\"username\":\"$me\"" "$glog"
 	check "starts the remembered session, field codes stripped" \
-		started '"exec beta-session --flag"'
+		runs "$shell" -l -c 'exec beta-session --flag "two words"'
 	check "sets XDG_CURRENT_DESKTOP from DesktopNames" started '"XDG_CURRENT_DESKTOP=Beta:Shared"'
 	end
 }
@@ -94,7 +99,7 @@ test_default_session_no_login_shell() {
 	greet_begin
 	greet "$(config_with default-session=beta login-shell=false "default-user=$me")"
 	$h type 'secret\n'
-	check "runs Exec= directly" started '"cmd":["beta-session","--flag"]'
+	check "runs Exec= directly" runs beta-session --flag "two words"
 	end
 }
 
@@ -103,7 +108,7 @@ test_info_message() {
 	greet
 	$h type "$me\nsecret\n"
 	check "logs the PAM info message" wait_log "pam info: Welcome back"
-	check "still logs in" started '"exec alpha-session"'
+	check "still logs in" runs "$shell" -l -c "exec alpha-session"
 	end
 }
 
@@ -126,7 +131,7 @@ test_hotplug() {
 	check "form moves to HEADLESS-1 on unplug" wait_log "form on HEADLESS-1"
 	sleep 0.3
 	$h type "$me\nsecret\n"
-	check "keyboard follows the form" started '"exec alpha-session"'
+	check "keyboard follows the form" runs "$shell" -l -c "exec alpha-session"
 	end
 }
 

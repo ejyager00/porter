@@ -6,7 +6,10 @@
  *
  *   mock-greetd [--user NAME:PASSWORD]... [--info TEXT] [--start-error] SOCKET LOG
  *
- * Nothing is ever started: start_session is only logged. */
+ * Nothing is ever started: start_session is only logged, followed by a
+ * "= " line holding, as a JSON array, the argv that greetd's /bin/sh would
+ * exec. greetd joins cmd with spaces and runs it with sh -c, so that's what
+ * the greeter's cmd really means. */
 #include <errno.h>
 #include <json-glib/json-glib.h>
 #include <stdio.h>
@@ -66,6 +69,28 @@ log_object(const char *prefix, JsonObject *object)
 	g_autoptr(JsonNode) node = json_node_init_object(json_node_alloc(), object);
 	g_autofree char *json = json_to_string(node, FALSE);
 	fprintf(log_file, "%s%s\n", prefix, json);
+	fflush(log_file);
+}
+
+/* Log the argv that greetd would exec for start_session's cmd, each word in
+ * [brackets]: greetd runs "exec " + cmd joined with spaces under /bin/sh -c,
+ * so run the same line with printf in place of exec. */
+static void
+log_command(JsonObject *request)
+{
+	JsonArray *cmd = json_object_get_array_member(request, "cmd");
+	g_autoptr(GString) line = g_string_new("printf '[%s]'");
+	for (guint i = 0; cmd != NULL && i < json_array_get_length(cmd); i++)
+		g_string_append_printf(line, " %s", json_array_get_string_element(cmd, i));
+
+	char *sh_argv[] = { "/bin/sh", "-c", line->str, NULL };
+	g_autofree char *out = NULL;
+	g_autoptr(GError) error = NULL;
+	if (!g_spawn_sync(NULL, sh_argv, NULL, G_SPAWN_DEFAULT, NULL, NULL,
+	                  &out, NULL, NULL, &error))
+		fprintf(log_file, "! %s\n", error->message);
+	else
+		fprintf(log_file, "= %s\n", out);
 	fflush(log_file);
 }
 
@@ -161,6 +186,7 @@ serve(int fd)
 				ok = send_error(fd, "error", "no authentication in progress");
 			}
 		} else if (g_str_equal(type, "start_session")) {
+			log_command(request);
 			if (state != AUTHENTICATED)
 				ok = send_error(fd, "error", "session not authenticated");
 			else if (start_error)

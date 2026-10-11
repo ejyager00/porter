@@ -106,5 +106,9 @@ tests/mock-greetd.c  fake greetd socket for the greet tests (not installed)
   `create_session`, `post_auth_message_response`, `start_session` (`cmd`,
   `env`), `cancel_session`. After any error the greeter sends
   `cancel_session` before the next attempt.
+- `start_session.cmd` is not exec'd as an argv: greetd 0.10 joins it with
+  spaces and runs `exec <joined>` under `/bin/sh -c`. The greeter sends each
+  word `g_shell_quote`d; mock-greetd runs the joined line through sh the
+  same way and logs the resulting argv.
 - GTK monitors: a monitor's `invalidate` signal destroys its greeter
   surface; the stage then re-places the form.

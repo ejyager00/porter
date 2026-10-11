@@ -45,6 +45,9 @@ change to lock/stage/form):
 They use a throwaway PAM service via the hidden `--pam-confdir` option
 (pam_permit / pam_deny), so no real password is involved.
 
+Both suites take `PORTER=/gnu/store/...-porter-.../bin/porter` to test a
+packaged binary instead of `build/porter`.
+
 Greeter end-to-end tests (run after any change to greet/greetd/stage/form):
 
     guix shell -m manifest.scm -- scripts/greet-tests.sh [TEST...]

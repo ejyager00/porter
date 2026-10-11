@@ -14,33 +14,40 @@ Read this first when resuming. Update it at the end of every work session.
       `swaymsg create_output` / `output X unplug` while locked.
 - [x] 3. `porter greet`: greetd IPC, session discovery, launch via login shell,
       remember last user/session (state dir), mock greetd for tests.
-- [ ] 4. Power: logind D-Bus, `Can*` gating (code done in phase 2). Verify
-      the greeter session is active+local so polkit permits reboot/poweroff.
-- [ ] 5. Guix integration (stop before any reconfigure; Eric approves):
-      - package in `~/.guix-channel` (meson; gtk, gtk4-layer-shell,
-        json-glib, linux-pam)
-      - greetd terminal running a greeter sway whose config has Eric's
-        output modes/positions and `exec "porter greet; swaymsg exit"`
-      - `/var/lib/porter` owned by the greeter user; `/etc/porter/porter.ini`
-        (form-output=HDMI-A-3, a background the greeter user can read)
-      - PAM service `porter` for the locker
-      - swayidle in home-config (no timeouts; `before-sleep 'porter lock -f'`)
-      - `~/.dots/dotfiles/powermenu.sh`: `porter lock -f`, drop `sleep 5`
-      - remove gtkgreet and swaylock-effects
+- [x] 4. Power: logind D-Bus, `Can*` gating (code done in phase 2).
+      Verified on the real greeter 2026-10-10: Sleep, Restart and Shut down
+      all work.
+- [~] 5. Guix integration: reconfigured and booted 2026-10-10 (porter
+      3d6fd64). Greeter shows and power works, but login fell straight back
+      to the greeter (cmd quoting bug, fixed uncommitted; see Current
+      state). Locker not yet tried. See "Phase 5 layout" below.
 - [ ] 6. Soak: real suspend/resume cycles on both monitors.
 
 ## Current state
 
-Phases 1–3 done (2026-10-10). Phase 4's logind code also landed early,
-because the lock screen's Sleep button needs it. All committed up to phase 2
-(a36aa9e); phase 3 is uncommitted.
+Phases 1–3 done and committed (3d6fd64, pushed to
+github.com/ejyager00/porter `master`). The system and home run porter
+3d6fd64 from the channel.
+
+**Live bug, fixed in the working tree (uncommitted):** greetd joins
+start_session's `cmd` with spaces and runs it with `/bin/sh -c`, so
+`["zsh","-l","-c","exec sway"]` became `exec zsh -l -c exec sway`: zsh runs
+a bare `exec`, exits, and greetd shows the greeter again. Password auth
+itself works (greet.log: "session started" every time). Fix: `src/greet.c`
+`g_shell_quote`s each cmd word. mock-greetd now logs a `= [w1][w2]…` line
+with the argv greetd's sh would exec (it runs the joined line through
+`/bin/sh -c printf`), and greet-tests check that via `runs`; beta.desktop's
+Exec gained a quoted `"two words"` arg. The new tests fail on 3d6fd64 and
+pass on the fix. Needs: Eric commits + pushes, the channel package moves to
+the new commit/hash, reconfigure system (greeter) and home (locker).
 
 - `porter preview`: UI with fake auth (phase 1).
 - `porter lock [-f] [--pam-service S] [--log-file F] [--config F]`:
   - Locks with gtk4-session-lock and checks the password with PAM in a
     GTask thread.
   - `-f` forks before `gtk_init` and returns once sway confirms the lock
-    (exit 0 with "already locked" if another lock holds it).
+    (exit 0 with "already locked" if another lock holds it). The child's
+    stdio goes to /dev/null, so `$(porter lock -f)` doesn't hang.
   - `SIGUSR1` unlocks.
   - Calls `gdk_display_sync` before exit so the unlock reaches sway
     (otherwise the screen turns red).
@@ -55,26 +62,62 @@ because the lock screen's Sleep button needs it. All committed up to phase 2
     password." or the last PAM message).
   - Remembers user/session in `STATE-DIR/state.ini`; logs to
     `STATE-DIR/greet.log`. Cairo renderer like lock mode.
-- Tests (`scripts/test-lib.sh` shared):
+- Tests (`scripts/test-lib.sh` shared; `PORTER=/path/to/porter` tests
+  another binary, e.g. the Guix package):
   - `scripts/lock-tests.sh`: 6 tests (unlock, wrong password, daemonize,
     kill -9 recovery, hotplug, form-output appearing late).
   - `scripts/greet-tests.sh`: 9 tests against `build/mock-greetd` (login,
     wrong password then right, remembered user/session, default-session
     with login-shell=false, PAM info message, start_session error, unplug
     with keyboard following the form, output added, no GREETD_SOCK).
-  - All pass; greet suite 3 runs in a row.
+  - All pass, against both build/porter and the packaged binary.
 - The error line reserves its space; the clock top stays at the same y.
 - Lock takes about 75 ms from start to `locked` in headless sway.
 
+## Phase 5 layout
+
+- `~/.guix-channel/guix/ejyager00/packages/porter.scm` (channel 91a2a9b): `porter`, meson,
+  git-fetch of github.com/ejyager00/porter at 3d6fd64. The GitHub repo
+  doesn't exist yet; the build used a checkout added to the store under
+  the same hash (`guix repl` + `add-to-store "porter-0.1.0-0.3d6fd64-checkout"
+  #t "sha256" DIR`), so it is exactly what git-fetch will produce.
+- `~/.dots/dotfiles/porter/porter.ini.in` + `(dotfiles porter)`: one
+  config for both modes (`%porter-config`): background = library.jpg in
+  the store, form-output=HDMI-A-3, default-user=eric,
+  session-dirs=/run/current-system/profile/share/wayland-sessions,
+  state-dir=/var/lib/porter. Replaces the planned /etc/porter/porter.ini.
+- `~/.dots/roundabits/services/porter.scm`:
+  - `porter-greetd-session CONFIG #:sway-configuration TEXT`: greetd
+    default-session program; sets HOME=/var/lib/porter,
+    XDG_RUNTIME_DIR=/run/porter, logs sway to /var/lib/porter/sway.log
+    (truncated per run), runs sway with `xwayland disable` and
+    `exec "porter greet --config CONFIG; swaymsg exit"`.
+  - `porter-service-type`: `unix-pam-service "porter"` + activation that
+    creates /var/lib/porter (0755) and /run/porter (0700) owned by greeter.
+- sys-config: gtkgreet CSS and swaylock-effects screen-locker removed;
+  greetd uses porter-greetd-session with the kanshi output layout (EDID
+  names; Dell 0,0, Acer 1920,0).
+- home-config: `porter/porter.ini` = `%porter-config`; swaylock config and
+  package removed, `porter` package added; guix-autostart runs
+  `swayidle -w before-sleep 'porter lock -f'` (swayidle links elogind);
+  powermenu: `lock) run porter lock`, `sleep) run porter lock -f && run
+  loginctl suspend`.
+- Built: `guix system build -L ~/.guix-channel/guix sys-config.scm` and
+  `guix home build -L ~/.guix-channel/guix home-config.scm` both succeed.
+
 ## Next steps
 
-1. Commit phase 3 (Eric signs with GPG; pinentry needs him present).
-2. Phase 5 (Guix integration): write the package and service glue, build
-   only, then stop for Eric's go-ahead before any reconfigure.
-3. Phase 4 leftover, checked on the real greeter after phase 5: CanReboot /
-   CanPowerOff as the greeter user (polkit needs an active local session).
-4. Eric may try `build/porter lock --pam-service swaylock` on his live
-   session any time (recovery: TTY, `pkill -USR1 porter`).
+1. Eric: commit + push the cmd-quoting fix.
+2. Agent: bump `~/.guix-channel/.../porter.scm` to that commit and hash;
+   `guix system build` / `guix home build`.
+3. Eric: commit + push the channel, `guix pull`, reconfigure system and
+   home, restart greetd (reboot, or `sudo herd restart greetd` from a TTY,
+   which kills any session greetd started).
+4. Try the locker: powermenu Lock, powermenu Sleep, `loginctl suspend`
+   (swayidle before-sleep).
+5. Phase 6 soak: suspend/resume on both monitors.
+6. Optional: `source-profile? #f` on the greetd terminal (the login shell
+   already sources both profiles).
 
 ## Eric's answers / decisions log
 
@@ -89,6 +132,12 @@ because the lock screen's Sleep button needs it. All committed up to phase 2
   Agent's calls (not asked): login-shell wrapper on by default
   (configurable), one password per login attempt, restart/shut down act
   immediately without a confirm step.
+- 2026-10-10: phase 3 committed by Eric (3d6fd64). Go ahead with phase 5.
+  Agent's calls: one store config shared by greeter (`--config`) and
+  locker (`~/.config/porter/porter.ini`) instead of /etc/porter;
+  /var/lib/porter as the greeter's HOME and /run/porter as its runtime
+  dir instead of Guix's /tmp/.greeter-home; powermenu suspends only if
+  `porter lock -f` succeeds.
 
 ## Findings
 
@@ -118,3 +167,14 @@ because the lock screen's Sleep button needs it. All committed up to phase 2
   the login-shell wrapper reads them a second time; harmless.
 - Sway moves outputs left when one is unplugged (HEADLESS-3 goes from
   x=3840 to x=1920), so pixel probes must follow the new position.
+- 2026-10-10 (phase 5): config paths must not use `~/` for the greeter:
+  its HOME is /var/lib/porter. In an empty environment the packaged binary
+  renders the JPEG background, icons and fonts fine; GTK warns "Unable to
+  acquire session bus" (no session bus for the greeter; harmless).
+- 2026-10-10 (first real boot): greetd 0.10's `cmd` is not an argv. It is
+  joined with spaces into `exec …` for `/bin/sh -c` (session/worker.rs,
+  with or without source_profile), so each element is a shell word that
+  needs quoting. The mock had treated it as an argv, so tests passed.
+  A failed session start is silent in greet.log: porter exits after
+  start_session succeeds, and the session's stderr goes to greetd's log
+  (/var/log/messages, root-only).

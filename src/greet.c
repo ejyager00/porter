@@ -170,14 +170,19 @@ start_session(Greet *greet)
 		cancel(greet, "This session can't be started.");
 		return;
 	}
-	g_autofree char *command = g_strjoinv(" ", argv);
-	g_message("starting session %s for %s: %s", session->id, greet->user, command);
-
+	/* greetd doesn't exec cmd as an argv: it joins the elements with spaces
+	 * and runs the result with /bin/sh -c (greetd 0.10, session/worker.rs).
+	 * Quote each word so sh splits it back into this argv. */
 	g_autoptr(JsonObject) request = new_request("start_session");
 	JsonArray *cmd = json_array_new();
-	for (char **arg = argv; *arg != NULL; arg++)
-		json_array_add_string_element(cmd, *arg);
+	g_autoptr(GString) command = g_string_new(NULL);
+	for (char **arg = argv; *arg != NULL; arg++) {
+		g_autofree char *quoted = g_shell_quote(*arg);
+		json_array_add_string_element(cmd, quoted);
+		g_string_append_printf(command, "%s%s", command->len > 0 ? " " : "", quoted);
+	}
 	json_object_set_array_member(request, "cmd", cmd);
+	g_message("starting session %s for %s: %s", session->id, greet->user, command->str);
 
 	JsonArray *env = json_array_new();
 	json_array_add_string_element(env, "XDG_SESSION_TYPE=wayland");

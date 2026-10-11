@@ -8,7 +8,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 h=scripts/headless.sh
 state=build/headless
-porter=build/porter
+porter=${PORTER:-build/porter}   # PORTER=/gnu/store/...-porter/bin/porter tests a package
 failures=0
 
 begin() {

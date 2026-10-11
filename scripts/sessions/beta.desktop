@@ -1,5 +1,5 @@
 [Desktop Entry]
 Type=Application
 Name=Beta
-Exec=beta-session --flag %U
+Exec=beta-session --flag "two words" %U
 DesktopNames=Beta;Shared;
