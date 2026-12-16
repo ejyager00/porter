@@ -17,29 +17,25 @@ Read this first when resuming. Update it at the end of every work session.
 - [x] 4. Power: logind D-Bus, `Can*` gating (code done in phase 2).
       Verified on the real greeter 2026-10-10: Sleep, Restart and Shut down
       all work.
-- [~] 5. Guix integration: reconfigured and booted 2026-10-10 (porter
-      3d6fd64). Greeter shows and power works, but login fell straight back
-      to the greeter (cmd quoting bug, fixed uncommitted; see Current
-      state). Locker not yet tried. See "Phase 5 layout" below.
-- [ ] 6. Soak: real suspend/resume cycles on both monitors.
+- [x] 5. Guix integration: greeter, locker and power all running from the
+      channel package; cmd-quoting login bug fixed in 5e54629. See "Phase 5
+      layout" below.
+- [x] 6. Soak: in daily use on Eric's desktop (confirmed 2026-12-16); no
+      open issues.
 
 ## Current state
 
-Phases 1–3 done and committed (3d6fd64, pushed to
-github.com/ejyager00/porter `master`). The system and home run porter
-3d6fd64 from the channel.
+**All phases done; nothing outstanding** (as of 2026-12-16). Eric has run
+porter as greeter and locker on the real desktop for a while without
+problems. Last code change: 5e54629 (pushed to github.com/ejyager00/porter
+`master`).
 
-**Live bug, fixed in the working tree (uncommitted):** greetd joins
-start_session's `cmd` with spaces and runs it with `/bin/sh -c`, so
-`["zsh","-l","-c","exec sway"]` became `exec zsh -l -c exec sway`: zsh runs
-a bare `exec`, exits, and greetd shows the greeter again. Password auth
-itself works (greet.log: "session started" every time). Fix: `src/greet.c`
-`g_shell_quote`s each cmd word. mock-greetd now logs a `= [w1][w2]…` line
-with the argv greetd's sh would exec (it runs the joined line through
-`/bin/sh -c printf`), and greet-tests check that via `runs`; beta.desktop's
-Exec gained a quoted `"two words"` arg. The new tests fail on 3d6fd64 and
-pass on the fix. Needs: Eric commits + pushes, the channel package moves to
-the new commit/hash, reconfigure system (greeter) and home (locker).
+**Past bug (fixed in 5e54629):** greetd joins start_session's `cmd` with
+spaces and runs it with `/bin/sh -c`, so `["zsh","-l","-c","exec sway"]`
+became `exec zsh -l -c exec sway`: zsh runs a bare `exec`, exits, and greetd
+shows the greeter again. Fix: `src/greet.c` `g_shell_quote`s each cmd word;
+mock-greetd logs the argv greetd's sh would exec (`= [w1][w2]…`) and
+greet-tests check it via `runs`.
 
 - `porter preview`: UI with fake auth (phase 1).
 - `porter lock [-f] [--pam-service S] [--log-file F] [--config F]`:
@@ -107,17 +103,8 @@ the new commit/hash, reconfigure system (greeter) and home (locker).
 
 ## Next steps
 
-1. Eric: commit + push the cmd-quoting fix.
-2. Agent: bump `~/.guix-channel/.../porter.scm` to that commit and hash;
-   `guix system build` / `guix home build`.
-3. Eric: commit + push the channel, `guix pull`, reconfigure system and
-   home, restart greetd (reboot, or `sudo herd restart greetd` from a TTY,
-   which kills any session greetd started).
-4. Try the locker: powermenu Lock, powermenu Sleep, `loginctl suspend`
-   (swayidle before-sleep).
-5. Phase 6 soak: suspend/resume on both monitors.
-6. Optional: `source-profile? #f` on the greetd terminal (the login shell
-   already sources both profiles).
+None outstanding. Optional idea: `source-profile? #f` on the greetd terminal
+(the login shell already sources both profiles).
 
 ## Eric's answers / decisions log
 
