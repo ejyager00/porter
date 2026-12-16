@@ -12,6 +12,24 @@ struct _PorterStage {
 	gpointer host_data;
 };
 
+const char *
+porter_monitor_name(GdkMonitor *monitor)
+{
+	const char *connector = monitor != NULL ? gdk_monitor_get_connector(monitor) : NULL;
+	return connector != NULL ? connector : "(unknown)";
+}
+
+static void
+disconnect_window(PorterStage *stage, GdkMonitor *monitor, GtkWidget *window)
+{
+	GtkEventController *keys = g_object_get_data(G_OBJECT(window), "porter-keys");
+	if (keys != NULL)
+		g_signal_handlers_disconnect_by_data(keys, stage);
+	g_signal_handlers_disconnect_by_data(window, stage);
+	if (monitor != NULL)
+		g_signal_handlers_disconnect_by_data(monitor, stage);
+}
+
 static GtkWindow *
 preferred_window(PorterStage *stage)
 {
@@ -62,7 +80,8 @@ place_form(PorterStage *stage)
 	stage->form_window = target;
 	if (stage->host_func != NULL)
 		stage->host_func(target, TRUE, stage->host_data);
-	g_debug("form on %s", gdk_monitor_get_connector(g_object_get_data(G_OBJECT(target), "porter-monitor")));
+	g_debug("form on %s",
+	        porter_monitor_name(g_object_get_data(G_OBJECT(target), "porter-monitor")));
 	porter_form_focus(stage->form);
 }
 
@@ -80,7 +99,7 @@ place_form_idle(gpointer data)
 static void
 on_connector_changed(GdkMonitor *monitor, GParamSpec *pspec, PorterStage *stage)
 {
-	g_message("monitor connector is %s", gdk_monitor_get_connector(monitor));
+	g_message("monitor connector is %s", porter_monitor_name(monitor));
 	place_form(stage);
 }
 
@@ -147,10 +166,8 @@ porter_stage_free(PorterStage *stage)
 	GHashTableIter iter;
 	gpointer monitor, window;
 	g_hash_table_iter_init(&iter, stage->windows);
-	while (g_hash_table_iter_next(&iter, &monitor, &window)) {
-		g_signal_handlers_disconnect_by_data(window, stage);
-		g_signal_handlers_disconnect_by_data(monitor, stage);
-	}
+	while (g_hash_table_iter_next(&iter, &monitor, &window))
+		disconnect_window(stage, monitor, window);
 
 	g_hash_table_unref(stage->windows);
 	g_clear_object(&stage->background);
@@ -188,6 +205,14 @@ porter_stage_add_monitor(PorterStage *stage, GdkMonitor *monitor)
 	}
 	gtk_window_set_child(GTK_WINDOW(window), overlay);
 
+	GtkWindow *previous = g_hash_table_lookup(stage->windows, monitor);
+	if (previous != NULL) {
+		g_warning("monitor %s already has a window", porter_monitor_name(monitor));
+		if (previous == stage->form_window)
+			detach_form(stage, TRUE);
+		disconnect_window(stage, monitor, GTK_WIDGET(previous));
+	}
+
 	g_object_set_data(G_OBJECT(window), "porter-overlay", overlay);
 	g_object_set_data_full(G_OBJECT(window), "porter-monitor", g_object_ref(monitor), g_object_unref);
 	g_signal_connect(window, "destroy", G_CALLBACK(on_window_destroy), stage);
@@ -197,10 +222,8 @@ porter_stage_add_monitor(PorterStage *stage, GdkMonitor *monitor)
 	GtkEventController *keys = gtk_event_controller_key_new();
 	g_signal_connect(keys, "key-pressed", G_CALLBACK(on_window_key), stage);
 	gtk_widget_add_controller(window, keys);
+	g_object_set_data(G_OBJECT(window), "porter-keys", keys);
 
-	GtkWindow *previous = g_hash_table_lookup(stage->windows, monitor);
-	if (previous != NULL)
-		g_warning("monitor %s already has a window", gdk_monitor_get_connector(monitor));
 	g_hash_table_insert(stage->windows, monitor, window);
 
 	place_form(stage);

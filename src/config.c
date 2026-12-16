@@ -39,20 +39,42 @@ get_string(GKeyFile *keyfile, const char *group, const char *key, const char *fa
 	return value != NULL ? value : g_strdup(fallback);
 }
 
+static char **
+get_path_list(GKeyFile *keyfile, const char *group, const char *key)
+{
+	g_auto(GStrv) raw = g_key_file_get_string_list(keyfile, group, key, NULL, NULL);
+	if (raw == NULL)
+		return NULL;
+	g_autoptr(GPtrArray) paths = g_ptr_array_new_with_free_func(g_free);
+	for (char **p = raw; *p != NULL; p++) {
+		char *entry = g_strstrip(g_strdup(*p));
+		if (*entry == '\0') {
+			g_free(entry);
+			continue;
+		}
+		g_ptr_array_add(paths, expand_path(entry));
+	}
+	if (paths->len == 0)
+		return NULL;
+	g_ptr_array_add(paths, NULL);
+	return (char **)g_ptr_array_free(g_steal_pointer(&paths), FALSE);
+}
+
 static gboolean
-get_boolean(GKeyFile *keyfile, const char *group, const char *key, gboolean fallback)
+get_boolean(GKeyFile *keyfile, const char *group, const char *key, gboolean fallback,
+            GPtrArray *warnings)
 {
 	g_autoptr(GError) error = NULL;
 	gboolean value = g_key_file_get_boolean(keyfile, group, key, &error);
 	if (error == NULL)
 		return value;
 	if (g_error_matches(error, G_KEY_FILE_ERROR, G_KEY_FILE_ERROR_INVALID_VALUE))
-		g_warning("[%s] %s: %s", group, key, error->message);
+		g_ptr_array_add(warnings, g_strdup_printf("[%s] %s: %s", group, key, error->message));
 	return fallback;
 }
 
 static void
-warn_unknown_keys(GKeyFile *keyfile, const char *path)
+collect_unknown_keys(GKeyFile *keyfile, const char *path, GPtrArray *warnings)
 {
 	g_auto(GStrv) groups = g_key_file_get_groups(keyfile, NULL);
 	for (char **group = groups; *group != NULL; group++) {
@@ -60,7 +82,8 @@ warn_unknown_keys(GKeyFile *keyfile, const char *path)
 		for (char **key = keys; key != NULL && *key != NULL; key++) {
 			g_autofree char *name = g_strdup_printf("%s/%s", *group, *key);
 			if (!g_strv_contains(known_keys, name))
-				g_warning("%s: unknown key [%s] %s", path, *group, *key);
+				g_ptr_array_add(warnings,
+				                g_strdup_printf("%s: unknown key [%s] %s", path, *group, *key));
 		}
 	}
 }
@@ -93,12 +116,12 @@ porter_config_load(const char *path, GError **error)
 		}
 	}
 
-	if (loaded_path != NULL) {
-		g_debug("config: %s", loaded_path);
-		warn_unknown_keys(keyfile, loaded_path);
-	}
-
 	PorterConfig *config = g_new0(PorterConfig, 1);
+	config->loaded_path = g_steal_pointer(&loaded_path);
+	config->warnings = g_ptr_array_new_with_free_func(g_free);
+	if (config->loaded_path != NULL)
+		collect_unknown_keys(keyfile, config->loaded_path, config->warnings);
+
 	config->background = expand_path(get_string(keyfile, "appearance", "background", NULL));
 	config->css = expand_path(get_string(keyfile, "appearance", "css", NULL));
 	config->font = get_string(keyfile, "appearance", "font", "Sans 11");
@@ -107,11 +130,20 @@ porter_config_load(const char *path, GError **error)
 	config->date_format = get_string(keyfile, "appearance", "date-format", "%A, %B %-d");
 	config->default_user = get_string(keyfile, "greeter", "default-user", NULL);
 	config->default_session = get_string(keyfile, "greeter", "default-session", NULL);
-	config->session_dirs = g_key_file_get_string_list(keyfile, "greeter", "session-dirs", NULL, NULL);
-	config->state_dir = get_string(keyfile, "greeter", "state-dir", "/var/lib/porter");
-	config->login_shell = get_boolean(keyfile, "greeter", "login-shell", TRUE);
+	config->session_dirs = get_path_list(keyfile, "greeter", "session-dirs");
+	config->state_dir = expand_path(get_string(keyfile, "greeter", "state-dir", "/var/lib/porter"));
+	config->login_shell = get_boolean(keyfile, "greeter", "login-shell", TRUE, config->warnings);
 	config->pam_service = get_string(keyfile, "lock", "pam-service", "porter");
 	return config;
+}
+
+void
+porter_config_report(const PorterConfig *config)
+{
+	if (config->loaded_path != NULL)
+		g_debug("config: %s", config->loaded_path);
+	for (guint i = 0; i < config->warnings->len; i++)
+		g_warning("%s", (const char *)g_ptr_array_index(config->warnings, i));
 }
 
 void
@@ -130,5 +162,8 @@ porter_config_free(PorterConfig *config)
 	g_strfreev(config->session_dirs);
 	g_free(config->state_dir);
 	g_free(config->pam_service);
+	g_free(config->loaded_path);
+	if (config->warnings != NULL)
+		g_ptr_array_unref(config->warnings);
 	g_free(config);
 }

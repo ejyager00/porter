@@ -51,7 +51,14 @@ void porter_form_fail(PorterForm *form, const char *message);
  * the key was consumed. */
 gboolean porter_form_handle_key(PorterForm *form, guint keyval, GdkModifierType state);
 
+/* Clear the password entry without changing focus or messages. */
+void porter_form_clear_password(PorterForm *form);
+
 /* Power buttons are always shown; this greys one out. Lock mode already
  * disables reboot and poweroff regardless. */
 void porter_form_set_power_sensitive(PorterForm *form, PorterPowerAction action,
                                      gboolean sensitive);
+
+/* While a power request is in flight, disable all power buttons so a double
+ * click can't fire a second logind call. */
+void porter_form_set_power_busy(PorterForm *form, gboolean busy);

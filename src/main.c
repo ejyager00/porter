@@ -29,17 +29,20 @@ typedef struct {
 	gboolean fail;
 	char *user;
 	char *session;
+	guint auth_source;
 } Preview;
 
 static gboolean
 preview_finish_auth(gpointer data)
 {
 	Preview *preview = data;
+	preview->auth_source = 0;
 	if (preview->fail) {
 		porter_form_fail(preview->form, "Incorrect password.");
 	} else {
 		if (preview->mode == PORTER_MODE_GREET)
-			g_print("preview: would start '%s' as %s\n", preview->session, preview->user);
+			g_print("preview: would start '%s' as %s\n",
+			        preview->session != NULL ? preview->session : "(none)", preview->user);
 		else
 			g_print("preview: would unlock for %s\n", preview->user);
 		g_main_loop_quit(preview->loop);
@@ -54,10 +57,13 @@ preview_submit(PorterForm *form, const char *user, const char *password,
                const PorterSession *session, gpointer data)
 {
 	Preview *preview = data;
+	g_clear_handle_id(&preview->auth_source, g_source_remove);
+	g_free(preview->user);
+	g_free(preview->session);
 	preview->fail = g_str_equal(password, "wrong");
 	preview->user = g_strdup(user);
 	preview->session = session != NULL ? g_strdup(session->exec) : NULL;
-	g_timeout_add(700, preview_finish_auth, preview);
+	preview->auth_source = g_timeout_add(700, preview_finish_auth, preview);
 }
 
 static void
@@ -114,6 +120,11 @@ cmd_preview(int argc, char **argv)
 		g_printerr("porter preview: %s\n", error->message);
 		return EXIT_FAILURE;
 	}
+	g_set_prgname("porter"); /* main() set "porter preview" for --help */
+	if (argc > 1) {
+		g_printerr("porter preview: unexpected argument '%s'\n", argv[1]);
+		return EXIT_FAILURE;
+	}
 
 	PorterMode mode;
 	if (as == NULL || g_str_equal(as, "greet")) {
@@ -130,9 +141,20 @@ cmd_preview(int argc, char **argv)
 		g_printerr("porter: %s\n", error->message);
 		return EXIT_FAILURE;
 	}
+	porter_config_report(config);
 
-	gtk_init();
+	if (!gtk_init_check()) {
+		g_printerr("porter preview: cannot open the display\n");
+		return EXIT_FAILURE;
+	}
 	porter_theme_load(config);
+
+	GListModel *monitors = gdk_display_get_monitors(gdk_display_get_default());
+	guint available = g_list_model_get_n_items(monitors);
+	if (available == 0) {
+		g_printerr("porter preview: no monitors found\n");
+		return EXIT_FAILURE;
+	}
 
 	g_autoptr(GPtrArray) sessions = porter_sessions_discover((const char *const *)config->session_dirs);
 	g_autofree char *session_id = mode == PORTER_MODE_LOCK ? porter_sessions_current_id()
@@ -144,8 +166,7 @@ cmd_preview(int argc, char **argv)
 	porter_form_set_handlers(preview.form, preview_submit, preview_power, &preview);
 	PorterStage *stage = porter_stage_new(config, preview.form);
 
-	GListModel *monitors = gdk_display_get_monitors(gdk_display_get_default());
-	guint n_monitors = fullscreen ? g_list_model_get_n_items(monitors) : 1;
+	guint n_monitors = fullscreen ? available : 1;
 	for (guint i = 0; i < n_monitors; i++) {
 		g_autoptr(GdkMonitor) monitor = g_list_model_get_item(monitors, i);
 		GtkWindow *window = porter_stage_add_monitor(stage, monitor);
@@ -158,6 +179,9 @@ cmd_preview(int argc, char **argv)
 
 	g_main_loop_run(preview.loop);
 
+	g_clear_handle_id(&preview.auth_source, g_source_remove);
+	g_clear_pointer(&preview.user, g_free);
+	g_clear_pointer(&preview.session, g_free);
 	porter_stage_free(stage);
 	porter_form_free(preview.form);
 	g_main_loop_unref(preview.loop);
@@ -173,9 +197,11 @@ main(int argc, char **argv)
 	}
 
 	const char *command = argv[1];
-	/* Hand the subcommand its own argv: "porter preview --as=lock" parses
-	 * as "preview --as=lock". */
-	argv[1] = argv[0];
+	/* Hand the subcommand its own argv and prgname so "--help" prints
+	 * "Usage: porter <command> [OPTION?]". */
+	g_autofree char *prgname = g_strdup_printf("porter %s", command);
+	g_set_prgname(prgname);
+	argv[1] = prgname;
 	argc--;
 	argv++;
 

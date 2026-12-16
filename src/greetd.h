@@ -16,6 +16,12 @@ void porter_greetd_free(PorterGreetd *greetd);
 void porter_greetd_request_async(PorterGreetd *greetd, JsonObject *request,
                                  GCancellable *cancellable, GAsyncReadyCallback callback,
                                  gpointer data);
+/* Send post_auth_message_response with @response (NULL: none). Built
+ * directly into a buffer that is wiped afterwards, since @response is
+ * usually the password; finish with porter_greetd_request_finish(). */
+void porter_greetd_respond_async(PorterGreetd *greetd, const char *response,
+                                 GCancellable *cancellable, GAsyncReadyCallback callback,
+                                 gpointer data);
 /* The response object, or NULL with @error on I/O or framing errors. */
 JsonObject *porter_greetd_request_finish(PorterGreetd *greetd, GAsyncResult *result,
                                          GError **error);

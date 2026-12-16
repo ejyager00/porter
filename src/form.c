@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "form.h"
 
+#include <errno.h>
+#include <glib-unix.h>
+#include <stdint.h>
+#include <string.h>
+#include <sys/timerfd.h>
+#include <time.h>
+#include <unistd.h>
+
 struct _PorterForm {
 	PorterMode mode;
 	GPtrArray *sessions;   /* borrowed; dropdown positions index it in greet mode */
@@ -20,6 +28,9 @@ struct _PorterForm {
 	gboolean power_sensitive[PORTER_POWER_N_ACTIONS];
 
 	gboolean busy;
+	gboolean power_busy;
+	gboolean tick_seconds; /* TRUE if time/date format shows seconds */
+	int clock_fd;          /* CLOCK_REALTIME timerfd, or -1 for fallback */
 	guint clock_source;
 
 	PorterSubmitFunc submit;
@@ -27,22 +38,92 @@ struct _PorterForm {
 	gpointer handler_data;
 };
 
+static gboolean
+format_has_seconds(const char *format)
+{
+	for (const char *p = format; *p != '\0'; p++) {
+		if (*p != '%')
+			continue;
+		p++;
+		/* Skip optional flags/width/modifier between '%' and specifier. */
+		while (*p != '\0' && strchr("-_0^#:EO123456789", *p) != NULL)
+			p++;
+		if (*p == '\0')
+			break;
+		if (*p == '%')
+			continue;
+		if (strchr("STrXcsf+", *p) != NULL)
+			return TRUE;
+	}
+	return FALSE;
+}
+
 static char *
-format_now(const char *format, const char *fallback)
+validate_format(GDateTime *now, const char *key, const char *format, const char *fallback)
+{
+	g_autofree char *test = g_date_time_format(now, format);
+	if (test != NULL)
+		return g_strdup(format);
+	g_warning("invalid %s '%s'; falling back to '%s'", key, format, fallback);
+	return g_strdup(fallback);
+}
+
+static gboolean update_clock_fallback(gpointer data);
+
+/* Arm the clock for the next visible boundary (next second or next minute).
+ * Using a CLOCK_REALTIME timerfd with TFD_TIMER_CANCEL_ON_SET wakes right
+ * away after suspend/resume and wall-clock jumps, unlike g_timeout_add(). */
+static void
+schedule_clock(PorterForm *form, GDateTime *now)
+{
+	if (form->clock_fd >= 0) {
+		time_t next = (time_t)g_date_time_to_unix(now) +
+		              (form->tick_seconds ? 1 : (60 - g_date_time_get_second(now)));
+		struct itimerspec its = { .it_value = { .tv_sec = next, .tv_nsec = 0 } };
+		int flags = TFD_TIMER_ABSTIME;
+#ifdef TFD_TIMER_CANCEL_ON_SET
+		flags |= TFD_TIMER_CANCEL_ON_SET;
+#endif
+		if (timerfd_settime(form->clock_fd, flags, &its, NULL) == 0)
+			return;
+		g_warning("clock timer: %s", g_strerror(errno));
+		g_clear_handle_id(&form->clock_source, g_source_remove);
+		close(form->clock_fd);
+		form->clock_fd = -1;
+	}
+	/* Fallback when timerfd isn't available: 1 s tick stays fresh on wake. */
+	if (form->clock_source == 0)
+		form->clock_source = g_timeout_add_seconds(1, update_clock_fallback, form);
+}
+
+static void
+refresh_clock(PorterForm *form)
 {
 	g_autoptr(GDateTime) now = g_date_time_new_now_local();
-	char *text = g_date_time_format(now, format);
-	return text != NULL ? text : g_date_time_format(now, fallback);
+	g_autofree char *time = g_date_time_format(now, form->time_format);
+	g_autofree char *date = g_date_time_format(now, form->date_format);
+	gtk_label_set_text(GTK_LABEL(form->clock), time != NULL ? time : "");
+	gtk_label_set_text(GTK_LABEL(form->date), date != NULL ? date : "");
+	schedule_clock(form, now);
 }
 
 static gboolean
-update_clock(gpointer data)
+on_clock_timer(int fd, GIOCondition condition, gpointer data)
 {
 	PorterForm *form = data;
-	g_autofree char *time = format_now(form->time_format, "%H:%M");
-	g_autofree char *date = format_now(form->date_format, "%x");
-	gtk_label_set_text(GTK_LABEL(form->clock), time);
-	gtk_label_set_text(GTK_LABEL(form->date), date);
+	uint64_t expirations;
+	/* ECANCELED means the wall clock jumped; refresh and re-arm either way. */
+	if (read(fd, &expirations, sizeof expirations) < 0 && errno != ECANCELED && errno != EAGAIN)
+		g_warning("clock timer: %s", g_strerror(errno));
+	refresh_clock(form);
+	return form->clock_fd >= 0 ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
+}
+
+static gboolean
+update_clock_fallback(gpointer data)
+{
+	PorterForm *form = data;
+	refresh_clock(form);
 	return G_SOURCE_CONTINUE;
 }
 
@@ -68,7 +149,7 @@ update_sensitivity(PorterForm *form)
 	for (int i = 0; i < PORTER_POWER_N_ACTIONS; i++) {
 		gboolean allowed = greet || i == PORTER_POWER_SUSPEND;
 		gtk_widget_set_sensitive(form->power_buttons[i],
-		                         idle && allowed && form->power_sensitive[i]);
+		                         idle && !form->power_busy && allowed && form->power_sensitive[i]);
 	}
 }
 
@@ -121,10 +202,25 @@ on_submit_clicked(GtkButton *button, PorterForm *form)
 }
 
 static void
-on_password_changed(GtkEditable *editable, PorterForm *form)
+on_entry_changed(GtkEditable *editable, PorterForm *form)
 {
 	if (*gtk_editable_get_text(editable) != '\0')
 		set_message(form, NULL);
+}
+
+static gboolean
+on_form_key(GtkEventControllerKey *controller, guint keyval, guint keycode,
+            GdkModifierType state, PorterForm *form)
+{
+	if (form->busy || keyval != GDK_KEY_Escape ||
+	    (state & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SUPER_MASK)))
+		return GDK_EVENT_PROPAGATE;
+
+	GtkEditable *user = GTK_EDITABLE(form->user_entry);
+	gboolean on_user = form->mode == PORTER_MODE_GREET &&
+	                   gtk_widget_is_focus(GTK_WIDGET(gtk_editable_get_delegate(user)));
+	gtk_editable_set_text(on_user ? user : GTK_EDITABLE(form->password_entry), "");
+	return GDK_EVENT_STOP;
 }
 
 static void
@@ -189,14 +285,20 @@ porter_form_new(PorterMode mode, const PorterConfig *config, GPtrArray *sessions
 	PorterForm *form = g_new0(PorterForm, 1);
 	form->mode = mode;
 	form->sessions = sessions;
-	form->time_format = g_strdup(config->time_format);
-	form->date_format = g_strdup(config->date_format);
+	g_autoptr(GDateTime) now = g_date_time_new_now_local();
+	form->time_format = validate_format(now, "appearance.time-format", config->time_format, "%H:%M");
+	form->date_format = validate_format(now, "appearance.date-format", config->date_format, "%x");
+	form->tick_seconds = format_has_seconds(form->time_format) ||
+	                     format_has_seconds(form->date_format);
 
 	form->root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	g_object_ref_sink(form->root);
 	gtk_widget_add_css_class(form->root, "porter-form");
 	gtk_widget_set_halign(form->root, GTK_ALIGN_CENTER);
 	gtk_widget_set_valign(form->root, GTK_ALIGN_CENTER);
+	GtkEventController *keys = gtk_event_controller_key_new();
+	g_signal_connect(keys, "key-pressed", G_CALLBACK(on_form_key), form);
+	gtk_widget_add_controller(form->root, keys);
 
 	form->clock = gtk_label_new(NULL);
 	gtk_widget_add_css_class(form->clock, "porter-clock");
@@ -218,13 +320,14 @@ porter_form_new(PorterMode mode, const PorterConfig *config, GPtrArray *sessions
 	gtk_accessible_update_property(GTK_ACCESSIBLE(form->user_entry), GTK_ACCESSIBLE_PROPERTY_LABEL,
 	                               "Username", -1);
 	g_signal_connect(form->user_entry, "activate", G_CALLBACK(on_user_activate), form);
+	g_signal_connect(form->user_entry, "changed", G_CALLBACK(on_entry_changed), form);
 	gtk_box_append(GTK_BOX(card), form->user_entry);
 
 	form->password_entry = gtk_password_entry_new();
 	gtk_password_entry_set_show_peek_icon(GTK_PASSWORD_ENTRY(form->password_entry), TRUE);
 	g_object_set(form->password_entry, "placeholder-text", "Password", NULL);
 	g_signal_connect(form->password_entry, "activate", G_CALLBACK(on_password_activate), form);
-	g_signal_connect(form->password_entry, "changed", G_CALLBACK(on_password_changed), form);
+	g_signal_connect(form->password_entry, "changed", G_CALLBACK(on_entry_changed), form);
 	gtk_box_append(GTK_BOX(card), form->password_entry);
 
 	form->session_dropdown = build_session_dropdown(form, session_id);
@@ -253,8 +356,10 @@ porter_form_new(PorterMode mode, const PorterConfig *config, GPtrArray *sessions
 	g_signal_connect(form->submit_button, "clicked", G_CALLBACK(on_submit_clicked), form);
 	gtk_box_append(GTK_BOX(actions), form->submit_button);
 
-	update_clock(form);
-	form->clock_source = g_timeout_add_seconds(1, update_clock, form);
+	form->clock_fd = timerfd_create(CLOCK_REALTIME, TFD_NONBLOCK | TFD_CLOEXEC);
+	if (form->clock_fd >= 0)
+		form->clock_source = g_unix_fd_add(form->clock_fd, G_IO_IN, on_clock_timer, form);
+	refresh_clock(form);
 	update_sensitivity(form);
 	return form;
 }
@@ -265,6 +370,10 @@ porter_form_free(PorterForm *form)
 	if (form == NULL)
 		return;
 	g_clear_handle_id(&form->clock_source, g_source_remove);
+	if (form->clock_fd >= 0) {
+		close(form->clock_fd);
+		form->clock_fd = -1;
+	}
 	g_clear_object(&form->root);
 	g_free(form->time_format);
 	g_free(form->date_format);
@@ -360,8 +469,21 @@ porter_form_fail(PorterForm *form, const char *message)
 }
 
 void
+porter_form_clear_password(PorterForm *form)
+{
+	gtk_editable_set_text(GTK_EDITABLE(form->password_entry), "");
+}
+
+void
 porter_form_set_power_sensitive(PorterForm *form, PorterPowerAction action, gboolean sensitive)
 {
 	form->power_sensitive[action] = sensitive;
+	update_sensitivity(form);
+}
+
+void
+porter_form_set_power_busy(PorterForm *form, gboolean busy)
+{
+	form->power_busy = busy;
 	update_sensitivity(form);
 }

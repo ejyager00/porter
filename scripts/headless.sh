@@ -40,7 +40,7 @@ output HEADLESS-1 resolution 1920x1080 position 0 0
 output HEADLESS-2 resolution 1920x1080 position 1920 0
 default_border none
 exec swaymsg create_output
-exec sh -c 'printf "WAYLAND_DISPLAY=%s\nSWAYSOCK=%s\n" "\$WAYLAND_DISPLAY" "\$SWAYSOCK" > $state/env.tmp'
+exec sh -c 'printf "WAYLAND_DISPLAY=%s\nSWAYSOCK=%s\n" "\$WAYLAND_DISPLAY" "\$SWAYSOCK" > "\$1"' _ "$state/env.tmp"
 CONF
 	XDG_RUNTIME_DIR=$runtime WLR_BACKENDS=headless WLR_RENDERER=pixman \
 		WLR_LIBINPUT_NO_DEVICES=1 \
@@ -49,7 +49,12 @@ CONF
 	{ cat "$state/env.tmp"; echo "XDG_RUNTIME_DIR=$runtime"; } > "$state/env"
 	rm "$state/env.tmp"
 	load_env
-	wait_for "$(swaymsg -t get_outputs -r | grep -c '"name": "HEADLESS')" -ge 2
+	i=0
+	while [ "$(swaymsg -t get_outputs -r | grep -c '"name": "HEADLESS')" -lt 2 ]; do
+		i=$((i + 1))
+		[ $i -gt 50 ] && { echo "second output didn't appear; see $state/sway.log" >&2; exit 1; }
+		sleep 0.1
+	done
 	echo "started: $WAYLAND_DISPLAY"
 	;;
 run)

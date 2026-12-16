@@ -90,7 +90,7 @@ test_remembers_last() {
 	$h type 'secret\n'
 	check "logs in the remembered user" wait_grep "\"username\":\"$me\"" "$glog"
 	check "starts the remembered session, field codes stripped" \
-		runs "$shell" -l -c 'exec beta-session --flag "two words"'
+		runs "$shell" -l -c "exec beta-session --flag 'two words'"
 	check "sets XDG_CURRENT_DESKTOP from DesktopNames" started '"XDG_CURRENT_DESKTOP=Beta:Shared"'
 	end
 }

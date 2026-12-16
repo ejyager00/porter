@@ -28,9 +28,10 @@
 # Remembers the last user and session (state.ini) and holds greet.log. The
 # greeter user must be able to write here.
 #state-dir=/var/lib/porter
-# Start the session as "SHELL -l -c 'exec EXEC'" with the user's login
-# shell, so its login profile (e.g. ~/.zprofile) is read. false: run Exec=
-# directly.
+# Start the session as "SHELL -l -c 'exec ...'" with the user's login shell,
+# so its login profile (e.g. ~/.zprofile) is read. Assumes a POSIX-compatible
+# shell (known non-POSIX shells like csh/tcsh/fish fall back to /bin/sh).
+# false: run Exec= directly.
 #login-shell=true
 
 [lock]

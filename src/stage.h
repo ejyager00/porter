@@ -28,3 +28,6 @@ void porter_stage_set_host_func(PorterStage *stage, PorterStageHostFunc func, gp
 
 /* The window hosting the form, or NULL. */
 GtkWindow *porter_stage_get_form_window(PorterStage *stage);
+
+/* Connector name for logging, or "(unknown)" before GDK learns it. */
+const char *porter_monitor_name(GdkMonitor *monitor);

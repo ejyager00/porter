@@ -36,6 +36,8 @@ typedef struct {
 	/* ::failed can fire inside gtk_session_lock_instance_lock(), before the
 	 * loop runs, and g_main_loop_run() forgets an earlier quit. */
 	gboolean finished;
+	gboolean unlocking;  /* unlock requested (password or SIGUSR1) */
+	gboolean power_busy; /* a logind request is in flight */
 } Lock;
 
 static void
@@ -89,15 +91,40 @@ daemonize(void)
 	}
 
 	close(fds[0]);
+	/* With stdin/stdout/stderr closed by our caller, the pipe can have
+	 * landed on 0-2, where the dup2()s below would replace it. */
+	if (fds[1] <= STDERR_FILENO) {
+		int moved = fcntl(fds[1], F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+		if (moved < 0)
+			_exit(EXIT_FAILURE); /* the parent reads EOF and fails */
+		close(fds[1]);
+		fds[1] = moved;
+	}
 	setsid();
-	int null = open("/dev/null", O_RDWR | O_CLOEXEC);
+	int null = open("/dev/null", O_RDWR);
 	if (null >= 0) {
 		dup2(null, STDIN_FILENO);
 		dup2(null, STDOUT_FILENO);
 		dup2(null, STDERR_FILENO);
-		close(null);
+		/* It may itself be one of 0-2 if that was closed. */
+		if (null > STDERR_FILENO)
+			close(null);
 	}
 	return fds[1];
+}
+
+/* The only way the lock is released: the password, or SIGUSR1. */
+static void
+unlock(Lock *lock)
+{
+	if (lock->unlocking)
+		return;
+	lock->unlocking = TRUE;
+	/* Drop a PAM check or logind call still in flight; their callbacks
+	 * must not touch the form while it's torn down. */
+	g_cancellable_cancel(lock->cancellable);
+	porter_form_clear_password(lock->form);
+	gtk_session_lock_instance_unlock(lock->instance);
 }
 
 static void
@@ -105,8 +132,11 @@ on_auth_done(GObject *source, GAsyncResult *result, gpointer data)
 {
 	Lock *lock = data;
 	g_autoptr(GError) error = NULL;
-	if (porter_auth_pam_finish(result, &error))
-		gtk_session_lock_instance_unlock(lock->instance);
+	gboolean ok = porter_auth_pam_finish(result, &error);
+	if (lock->unlocking || g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+		return;
+	if (ok)
+		unlock(lock);
 	else
 		porter_form_fail(lock->form, error->message);
 }
@@ -116,13 +146,16 @@ on_submit(PorterForm *form, const char *user, const char *password,
           const PorterSession *session, gpointer data)
 {
 	Lock *lock = data;
-	porter_auth_pam_async(lock->pam_service, lock->pam_confdir, user, password, on_auth_done, lock);
+	porter_auth_pam_async(lock->pam_service, lock->pam_confdir, user, password,
+	                      lock->cancellable, on_auth_done, lock);
 }
 
 static void
 on_power_done(PorterPowerAction action, const GError *error, gpointer data)
 {
 	Lock *lock = data;
+	lock->power_busy = FALSE;
+	porter_form_set_power_busy(lock->form, FALSE);
 	if (error != NULL) {
 		g_warning("%s: %s", porter_power_label(action), error->message);
 		porter_form_show_message(lock->form, porter_power_failed_message(action));
@@ -133,6 +166,11 @@ static void
 on_power(PorterForm *form, PorterPowerAction action, gpointer data)
 {
 	Lock *lock = data;
+	/* A second click must not suspend again right after waking. */
+	if (lock->power_busy)
+		return;
+	lock->power_busy = TRUE;
+	porter_form_set_power_busy(lock->form, TRUE);
 	porter_form_show_message(lock->form, NULL);
 	porter_power_request(action, lock->cancellable, on_power_done, lock);
 }
@@ -147,7 +185,7 @@ on_power_available(PorterPowerAction action, gboolean available, gpointer data)
 static void
 on_monitor(GtkSessionLockInstance *instance, GdkMonitor *monitor, Lock *lock)
 {
-	g_message("monitor %s: adding lock surface", gdk_monitor_get_connector(monitor));
+	g_message("monitor %s: adding lock surface", porter_monitor_name(monitor));
 	GtkWindow *window = porter_stage_add_monitor(lock->stage, monitor);
 	/* Presents the window; don't present it ourselves. */
 	gtk_session_lock_instance_assign_window_to_monitor(instance, window, monitor);
@@ -182,7 +220,7 @@ on_sigusr1(gpointer data)
 {
 	Lock *lock = data;
 	g_message("SIGUSR1: unlocking");
-	gtk_session_lock_instance_unlock(lock->instance);
+	unlock(lock);
 	return G_SOURCE_CONTINUE;
 }
 
@@ -219,6 +257,11 @@ porter_lock_main(int argc, char **argv)
 		g_printerr("porter lock: %s\n", error->message);
 		return EXIT_FAILURE;
 	}
+	g_set_prgname("porter"); /* main() set "porter lock" for --help */
+	if (argc > 1) {
+		g_printerr("porter lock: unexpected argument '%s'\n", argv[1]);
+		return EXIT_FAILURE;
+	}
 
 	g_autoptr(PorterConfig) config = porter_config_load(config_path, &error);
 	if (config == NULL) {
@@ -235,7 +278,10 @@ porter_lock_main(int argc, char **argv)
 		.ready_fd = daemonize_flag ? daemonize() : -1,
 	};
 
+	/* Open the log after daemonize() so stdio redirection can't touch it
+	 * and we don't fork with an open FILE. */
 	porter_log_init(log_path);
+	porter_config_report(config);
 	g_message("porter lock starting (pam service %s)", lock.pam_service);
 
 	/* GL/Vulkan state can be upset across GPU suspend/resume; the lock
@@ -260,7 +306,6 @@ porter_lock_main(int argc, char **argv)
 	lock.form = porter_form_new(PORTER_MODE_LOCK, config, sessions, g_get_user_name(), session_id);
 	porter_form_set_handlers(lock.form, on_submit, on_power, &lock);
 	lock.stage = porter_stage_new(config, lock.form);
-	porter_power_query(lock.cancellable, on_power_available, &lock);
 
 	lock.instance = gtk_session_lock_instance_new();
 	g_signal_connect(lock.instance, "monitor", G_CALLBACK(on_monitor), &lock);
@@ -271,6 +316,9 @@ porter_lock_main(int argc, char **argv)
 
 	if (!gtk_session_lock_instance_lock(lock.instance) && !lock.finished)
 		on_failed(lock.instance, &lock);
+	/* Only after the lock is requested: nothing may delay that. */
+	if (!lock.finished)
+		porter_power_query(lock.cancellable, on_power_available, &lock);
 	if (!lock.finished)
 		g_main_loop_run(lock.loop);
 

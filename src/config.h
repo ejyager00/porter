@@ -21,12 +21,20 @@ typedef struct {
 
 	/* [lock] */
 	char *pam_service;
+
+	/* Deferred diagnostics, emitted by porter_config_report() once the log
+	 * is open. */
+	char *loaded_path;
+	GPtrArray *warnings;
 } PorterConfig;
 
 /* Load @path, or when @path is NULL the first porter/porter.ini found in
  * $XDG_CONFIG_HOME then $XDG_CONFIG_DIRS. No file found is not an error:
  * defaults are returned. */
 PorterConfig *porter_config_load(const char *path, GError **error);
+/* Emit any warnings collected while loading @config (call after
+ * porter_log_init()). */
+void porter_config_report(const PorterConfig *config);
 void porter_config_free(PorterConfig *config);
 
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(PorterConfig, porter_config_free)

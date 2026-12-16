@@ -7,9 +7,9 @@
  *   mock-greetd [--user NAME:PASSWORD]... [--info TEXT] [--start-error] SOCKET LOG
  *
  * Nothing is ever started: start_session is only logged, followed by a
- * "= " line holding, as a JSON array, the argv that greetd's /bin/sh would
- * exec. greetd joins cmd with spaces and runs it with sh -c, so that's what
- * the greeter's cmd really means. */
+ * "= " line holding the argv that greetd's /bin/sh would exec, each word in
+ * [brackets]. greetd joins cmd with spaces and runs it with sh -c, so that's
+ * what the greeter's cmd really means. */
 #include <errno.h>
 #include <json-glib/json-glib.h>
 #include <stdio.h>
@@ -79,7 +79,7 @@ static void
 log_command(JsonObject *request)
 {
 	JsonArray *cmd = json_object_get_array_member(request, "cmd");
-	g_autoptr(GString) line = g_string_new("printf '[%s]'");
+	g_autoptr(GString) line = g_string_new("printf -- '[%s]'");
 	for (guint i = 0; cmd != NULL && i < json_array_get_length(cmd); i++)
 		g_string_append_printf(line, " %s", json_array_get_string_element(cmd, i));
 
@@ -140,7 +140,7 @@ serve(int fd)
 
 	for (;;) {
 		guint32 length;
-		if (!read_all(fd, &length, sizeof length) || length > (1 << 20))
+		if (!read_all(fd, &length, sizeof length) || length == 0 || length > (1 << 20))
 			return;
 		g_autofree char *json = g_malloc(length);
 		if (!read_all(fd, json, length))

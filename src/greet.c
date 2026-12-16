@@ -43,8 +43,10 @@ typedef struct {
 	char *user;
 	char *password;      /* wiped once sent */
 	const PorterSession *session;
-	char *pam_message;   /* last info/error text from PAM, shown on failure */
+	char *pam_error;     /* last PAM error text, shown if authentication fails */
 	const char *failure; /* message for the form once cancel_session returns */
+
+	gboolean power_busy; /* a logind request is in flight */
 } Greet;
 
 static void
@@ -67,13 +69,23 @@ end_attempt(Greet *greet)
 {
 	forget_password(greet);
 	g_clear_pointer(&greet->user, g_free);
-	g_clear_pointer(&greet->pam_message, g_free);
+	g_clear_pointer(&greet->pam_error, g_free);
 	greet->session = NULL;
 	greet->failure = NULL;
 	greet->step = STEP_IDLE;
 }
 
 /* state */
+
+/* A key that's missing or empty is unset. */
+static char *
+get_state(GKeyFile *keyfile, const char *key)
+{
+	char *value = g_key_file_get_string(keyfile, STATE_GROUP, key, NULL);
+	if (value != NULL && *g_strstrip(value) == '\0')
+		g_clear_pointer(&value, g_free);
+	return value;
+}
 
 static char *
 state_path(const PorterConfig *config)
@@ -92,8 +104,8 @@ load_state(const PorterConfig *config, char **user, char **session)
 			g_warning("%s: %s", path, error->message);
 		return;
 	}
-	*user = g_key_file_get_string(keyfile, STATE_GROUP, "user", NULL);
-	*session = g_key_file_get_string(keyfile, STATE_GROUP, "session", NULL);
+	*user = get_state(keyfile, "user");
+	*session = get_state(keyfile, "session");
 }
 
 static void
@@ -105,7 +117,8 @@ save_state(const PorterConfig *config, const char *user, const char *session)
 	g_key_file_set_string(keyfile, STATE_GROUP, "session", session);
 
 	g_autoptr(GError) error = NULL;
-	if (g_mkdir_with_parents(config->state_dir, 0755) != 0 ||
+	/* 0700 like the log beside it: greet.log can hold mistyped names. */
+	if (g_mkdir_with_parents(config->state_dir, 0700) != 0 ||
 	    !g_key_file_save_to_file(keyfile, path, &error))
 		g_warning("can't remember the last login in %s: %s", path,
 		          error != NULL ? error->message : g_strerror(errno));
@@ -140,13 +153,12 @@ cancel(Greet *greet, const char *message)
 	send_request(greet, STEP_CANCEL, request);
 }
 
+/* Answer the pending auth message; @response is NULL or the password. */
 static void
 respond(Greet *greet, const char *response)
 {
-	g_autoptr(JsonObject) request = new_request("post_auth_message_response");
-	if (response != NULL)
-		json_object_set_string_member(request, "response", response);
-	send_request(greet, STEP_RESPOND, request);
+	greet->step = STEP_RESPOND;
+	porter_greetd_respond_async(greet->greetd, response, greet->cancellable, on_response, greet);
 }
 
 static const char *
@@ -203,10 +215,11 @@ on_auth_message(Greet *greet, JsonObject *response)
 	const char *text = json_object_get_string_member_with_default(response, "auth_message", "");
 
 	if (g_str_equal(type, "secret") || g_str_equal(type, "visible")) {
-		/* One password per attempt; anything more (OTP, a second
-		 * factor) needs a conversation this form can't hold. */
-		if (greet->password == NULL) {
-			g_message("unsupported login prompt for %s: %s", greet->user, text);
+		/* One password per attempt, and only for a hidden prompt (a
+		 * visible one may echo or log its answer); anything more (OTP, a
+		 * second factor) needs a conversation this form can't hold. */
+		if (greet->password == NULL || g_str_equal(type, "visible")) {
+			g_message("unsupported %s login prompt for %s: %s", type, greet->user, text);
 			cancel(greet, "This account needs a login prompt porter doesn't support.");
 			return;
 		}
@@ -216,11 +229,17 @@ on_auth_message(Greet *greet, JsonObject *response)
 		return;
 	}
 
-	/* info or error: show it and carry on. */
-	g_message("pam %s: %s", type, text);
-	g_free(greet->pam_message);
-	greet->pam_message = g_strstrip(g_strdup(text));
-	porter_form_show_message(greet->form, greet->pam_message);
+	/* info or error: show it and carry on. Only an error explains a
+	 * failure; an info banner ("Last login: ...") doesn't. */
+	g_autofree char *message = g_strstrip(g_strdup(text));
+	g_message("pam %s: %s", type, message);
+	if (*message != '\0') {
+		porter_form_show_message(greet->form, message);
+		if (g_str_equal(type, "error")) {
+			g_free(greet->pam_error);
+			greet->pam_error = g_steal_pointer(&message);
+		}
+	}
 	respond(greet, NULL);
 }
 
@@ -232,7 +251,7 @@ on_error(Greet *greet, JsonObject *response)
 	g_message("login failed for %s: %s (%s)", greet->user, description, type);
 
 	if (g_str_equal(type, "auth_error"))
-		cancel(greet, greet->pam_message != NULL ? greet->pam_message : "Incorrect password.");
+		cancel(greet, greet->pam_error != NULL ? greet->pam_error : "Incorrect password.");
 	else if (greet->step == STEP_START)
 		cancel(greet, "The session couldn't be started.");
 	else
@@ -267,6 +286,7 @@ on_response(GObject *source, GAsyncResult *result, gpointer data)
 	if (g_str_equal(type, "success")) {
 		if (step == STEP_START) {
 			g_message("session started");
+			porter_form_clear_password(greet->form);
 			save_state(greet->config, greet->user, greet->session->id);
 			quit(greet, EXIT_SUCCESS);
 		} else {
@@ -310,6 +330,8 @@ static void
 on_power_done(PorterPowerAction action, const GError *error, gpointer data)
 {
 	Greet *greet = data;
+	greet->power_busy = FALSE;
+	porter_form_set_power_busy(greet->form, FALSE);
 	if (error != NULL) {
 		g_warning("%s: %s", porter_power_label(action), error->message);
 		porter_form_show_message(greet->form, porter_power_failed_message(action));
@@ -320,6 +342,11 @@ static void
 on_power(PorterForm *form, PorterPowerAction action, gpointer data)
 {
 	Greet *greet = data;
+	/* A double click must not fire two logind requests. */
+	if (greet->power_busy)
+		return;
+	greet->power_busy = TRUE;
+	porter_form_set_power_busy(greet->form, TRUE);
 	porter_form_show_message(greet->form, NULL);
 	porter_power_request(action, greet->cancellable, on_power_done, greet);
 }
@@ -354,7 +381,7 @@ on_form_host(GtkWindow *window, gboolean hosts_form, gpointer data)
 static void
 add_monitor(Greet *greet, GdkMonitor *monitor)
 {
-	g_message("monitor %s: adding surface", gdk_monitor_get_connector(monitor));
+	g_message("monitor %s: adding surface", porter_monitor_name(monitor));
 	GtkWindow *window = porter_stage_add_monitor(greet->stage, monitor);
 	gtk_layer_init_for_window(window);
 	gtk_layer_set_namespace(window, "porter");
@@ -399,6 +426,11 @@ porter_greet_main(int argc, char **argv)
 		g_printerr("porter greet: %s\n", error->message);
 		return EXIT_FAILURE;
 	}
+	g_set_prgname("porter"); /* main() set "porter greet" for --help */
+	if (argc > 1) {
+		g_printerr("porter greet: unexpected argument '%s'\n", argv[1]);
+		return EXIT_FAILURE;
+	}
 
 	g_autoptr(PorterConfig) config = porter_config_load(config_path, &error);
 	if (config == NULL) {
@@ -409,6 +441,8 @@ porter_greet_main(int argc, char **argv)
 		log_path = g_build_filename(config->state_dir, "greet.log", NULL);
 	porter_log_init(log_path);
 	g_message("porter greet starting");
+	/* The log's location depends on the config, so its warnings wait. */
+	porter_config_report(config);
 
 	const char *socket_path = g_getenv("GREETD_SOCK");
 	if (socket_path == NULL || *socket_path == '\0') {

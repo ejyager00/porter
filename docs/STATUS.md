@@ -60,13 +60,16 @@ greet-tests check it via `runs`.
     `STATE-DIR/greet.log`. Cairo renderer like lock mode.
 - Tests (`scripts/test-lib.sh` shared; `PORTER=/path/to/porter` tests
   another binary, e.g. the Guix package):
-  - `scripts/lock-tests.sh`: 6 tests (unlock, wrong password, daemonize,
-    kill -9 recovery, hotplug, form-output appearing late).
+  - `meson test -C build`: GLib unit tests (`tests/unit-tests.c`) covering
+    `sessions.c` command parsing/quoting/non-POSIX fallback and `config.c`
+    path expansion/warnings.
+  - `scripts/lock-tests.sh`: 6 tests (unlock, wrong password, daemonize with
+    closed stdio, kill -9 recovery, hotplug, form-output appearing late).
   - `scripts/greet-tests.sh`: 9 tests against `build/mock-greetd` (login,
     wrong password then right, remembered user/session, default-session
     with login-shell=false, PAM info message, start_session error, unplug
     with keyboard following the form, output added, no GREETD_SOCK).
-  - All pass, against both build/porter and the packaged binary.
+  - All pass.
 - The error line reserves its space; the clock top stays at the same y.
 - Lock takes about 75 ms from start to `locked` in headless sway.
 

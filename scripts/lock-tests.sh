@@ -13,7 +13,7 @@ echo "auth required $GUIX_ENVIRONMENT/lib/security/pam_permit.so" > "$pamdir/por
 echo "auth required $GUIX_ENVIRONMENT/lib/security/pam_deny.so" > "$pamdir/porter-deny"
 
 end() {
-	pkill -USR1 -f "$porter lock" 2> /dev/null
+	pkill -USR1 -f -- "--log-file $log" 2> /dev/null
 	sleep 0.3
 	stop_sway
 }
@@ -45,12 +45,14 @@ test_wrong_password() {
 
 test_daemonize() {
 	begin
-	$porter lock -f --config scripts/test.ini --log-file "$log" > /dev/null 2>&1
+	# Run with stdin/stdout/stderr closed so pipe2() lands on fds 0-2.
+	$porter lock -f --config scripts/test.ini --log-file "$log" <&- >&- 2>&-
 	rc=$?
-	check "lock -f exits 0" [ $rc -eq 0 ]
+	check "lock -f exits 0 (closed stdio)" [ $rc -eq 0 ]
 	# Sway blanks locked outputs black until the first frame, which looks
 	# like "unlocked" here; the already-locked check below proves the lock.
 	check "lock UI shows after lock -f returns" wait_state 0 covered
+	check "daemonized locker still logs (closed stdio)" wait_log "locked"
 	out=$($porter lock -f --config scripts/test.ini --log-file "$log" 2>&1)
 	rc=$?
 	check "second lock -f exits 0" [ $rc -eq 0 ]
@@ -62,7 +64,7 @@ test_crash_recovery() {
 	begin
 	lock
 	wait_state 0 covered
-	pkill -KILL -f "$porter lock"
+	pkill -KILL -f -- "--log-file $log"
 	check "killed locker leaves session locked (red)" wait_state 0 red
 	lock --pam-service porter-test --pam-confdir "$pamdir"
 	check "new locker replaces abandoned lock" wait_state 0 covered
